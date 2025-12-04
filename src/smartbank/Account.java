@@ -4,20 +4,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class Account {
-    private String accountNumber;
-    private String accountHolderName;
+    private final String accountNumber;
+    private final String accountHolderName;
     private double balance;
-    private String pin;
-    private List<String> history;
+    private final String pin;
+    private final List<String> history;
 
-    public Account(String accountNumber, String accountHolderName, double initialDeposit, String pin) {
-        this.accountNumber = accountNumber;
-        this.accountHolderName = accountHolderName;
-        this.balance = initialDeposit;
-        this.pin = pin;
-        this.history = new ArrayList<>();
-        history.add("Account created with balance " + initialDeposit);
-    }
+   // Add this in Account.java
+public Account(String accNo, String name, double bal, String pin1) {
+    this.accountNumber = "";
+    this.accountHolderName = "";
+    this.balance = 0;
+    this.pin = "";
+    this.history = new ArrayList<>();
+}
+
 
     public String getAccountNumber() { return accountNumber; }
     public String getAccountHolderName() { return accountHolderName; }

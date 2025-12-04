@@ -1,96 +1,203 @@
 package smartbank;
 
-import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.util.*;
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class SmartBank {
-    private static final String FILE_NAME = "accounts.txt";
-    private Map<String, Account> accounts = new HashMap<>();
+    // Get account details
+public Account getAccount(String accNo) {
+    try (Connection conn = DBHelper.getConnection()) {
+        String query = "SELECT accNo, name, balance FROM accounts WHERE accNo=?";
+        PreparedStatement ps = conn.prepareStatement(query);
+        ps.setString(1, accNo);
+        ResultSet rs = ps.executeQuery();
+        if (rs.next()) {
+            Account a = new Account(accNo, name, bal, pin);
+            a.setAccountNumber(rs.getString("accNo"));
+            a.setAccountHolderName(rs.getString("name"));
+            a.setBalance(rs.getDouble("balance"));
+            a.setHistory(getTransactionHistory(accNo));
+            return a;
+        }
+    } catch (SQLException e) {
+        e.printStackTrace();
+    }
+    return null;
+}
 
+
+    // Create tables if not exist
     public SmartBank() {
-        loadAccounts();
+        DBHelper.initialize();
     }
 
+    // Create account
     public boolean createAccount(String accNo, String name, double initialDeposit, String pin) {
-        if (accounts.containsKey(accNo)) {
+        try (Connection conn = DBHelper.getConnection()) {
+            String check = "SELECT accNo FROM accounts WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(check);
+            ps.setString(1, accNo);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) return false;
+
+            String insert = "INSERT INTO accounts(accNo, name, pin, balance) VALUES(?,?,?,?)";
+            ps = conn.prepareStatement(insert);
+            ps.setString(1, accNo);
+            ps.setString(2, name);
+            ps.setString(3, pin);
+            ps.setDouble(4, initialDeposit);
+            ps.executeUpdate();
+
+            addTransaction(accNo, "Account created with balance " + initialDeposit);
+            return true;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
             return false;
         }
-        Account acc = new Account(accNo, name, initialDeposit, pin);
-        accounts.put(accNo, acc);
-        saveAccounts();
-        return true;
     }
 
+    // Authenticate
     public boolean authenticate(String accNo, String pin) {
-        Account acc = accounts.get(accNo);
-        return acc != null && acc.verifyPin(pin);
+        try (Connection conn = DBHelper.getConnection()) {
+            String query = "SELECT pin FROM accounts WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(query);
+            ps.setString(1, accNo);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) {
+                return rs.getString("pin").equals(pin);
+            }
+            return false;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
     }
 
-    public Account getAccount(String accNo) {
-        return accounts.get(accNo);
-    }
-
+    // Deposit
     public boolean deposit(String accNo, double amount) {
-        Account acc = accounts.get(accNo);
-        if (acc == null) return false;
-        acc.deposit(amount);
-        saveAccounts();
-        return true;
+        try (Connection conn = DBHelper.getConnection()) {
+            String update = "UPDATE accounts SET balance = balance + ? WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(update);
+            ps.setDouble(1, amount);
+            ps.setString(2, accNo);
+            int rows = ps.executeUpdate();
+            if (rows > 0) {
+                addTransaction(accNo, "Deposited " + amount);
+                return true;
+            }
+            return false;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
     }
 
+    // Withdraw
     public boolean withdraw(String accNo, double amount) {
-        Account acc = accounts.get(accNo);
-        if (acc == null) return false;
-        boolean ok = acc.withdraw(amount);
-        saveAccounts();
-        return ok;
+        try (Connection conn = DBHelper.getConnection()) {
+            String query = "SELECT balance FROM accounts WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(query);
+            ps.setString(1, accNo);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) {
+                double bal = rs.getDouble("balance");
+                if (amount <= bal) {
+                    String update = "UPDATE accounts SET balance = balance - ? WHERE accNo=?";
+                    ps = conn.prepareStatement(update);
+                    ps.setDouble(1, amount);
+                    ps.setString(2, accNo);
+                    ps.executeUpdate();
+                    addTransaction(accNo, "Withdrew " + amount);
+                    return true;
+                }
+            }
+            return false;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
     }
 
+    // Transfer
     public boolean transfer(String fromAcc, String toAcc, double amount) {
-        Account sender = accounts.get(fromAcc);
-        Account receiver = accounts.get(toAcc);
-        if (sender == null || receiver == null) return false;
-        boolean ok = sender.transferTo(receiver, amount);
-        saveAccounts();
-        return ok;
+        try (Connection conn = DBHelper.getConnection()) {
+            conn.setAutoCommit(false);
+
+            String query = "SELECT balance FROM accounts WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(query);
+            ps.setString(1, fromAcc);
+            ResultSet rs = ps.executeQuery();
+            if (!rs.next()) return false;
+            double senderBal = rs.getDouble("balance");
+            if (senderBal < amount) return false;
+
+            String withdraw = "UPDATE accounts SET balance = balance - ? WHERE accNo=?";
+            ps = conn.prepareStatement(withdraw);
+            ps.setDouble(1, amount);
+            ps.setString(2, fromAcc);
+            ps.executeUpdate();
+
+            String deposit = "UPDATE accounts SET balance = balance + ? WHERE accNo=?";
+            ps = conn.prepareStatement(deposit);
+            ps.setDouble(1, amount);
+            ps.setString(2, toAcc);
+            ps.executeUpdate();
+
+            addTransaction(fromAcc, "Transferred " + amount + " to " + toAcc);
+            addTransaction(toAcc, "Received " + amount + " from " + fromAcc);
+
+            conn.commit();
+            return true;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
     }
 
+    // Get balance
+    public double getBalance(String accNo) {
+        try (Connection conn = DBHelper.getConnection()) {
+            String query = "SELECT balance FROM accounts WHERE accNo=?";
+            PreparedStatement ps = conn.prepareStatement(query);
+            ps.setString(1, accNo);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) return rs.getDouble("balance");
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return -1;
+    }
+
+    // Transaction history
     public List<String> getTransactionHistory(String accNo) {
-        Account acc = accounts.get(accNo);
-        if (acc == null) return Collections.emptyList();
-        return acc.getHistory();
-    }
-
-    private void saveAccounts() {
-        File file = new File(FILE_NAME);
-        try (PrintWriter pw = new PrintWriter(new FileWriter(file))) {
-            for (Account a : accounts.values()) {
-                pw.println(a.serialize());
+        List<String> history = new ArrayList<>();
+        try (Connection conn = DBHelper.getConnection()) {
+            String query = "SELECT description, timestamp FROM transactions WHERE accNo=? ORDER BY timestamp ASC";
+            PreparedStatement ps = conn.prepareStatement(query);
+            ps.setString(1, accNo);
+            ResultSet rs = ps.executeQuery();
+            while (rs.next()) {
+                history.add(rs.getString("timestamp") + ": " + rs.getString("description"));
             }
-        } catch (IOException e) {
-            System.out.println("Error saving accounts: " + e.getMessage());
+        } catch (SQLException e) {
+            e.printStackTrace();
         }
+        return history;
     }
 
-    private void loadAccounts() {
-        File file = new File(FILE_NAME);
-        if (!file.exists()) return;
-        try (Scanner sc = new Scanner(file)) {
-            while (sc.hasNextLine()) {
-                String line = sc.nextLine();
-                Account a = Account.deserialize(line);
-                if (a != null) accounts.put(a.getAccountNumber(), a);
-            }
-        } catch (Exception e) {
-            System.out.println("Error loading accounts: " + e.getMessage());
+    // Add transaction
+    private void addTransaction(String accNo, String description) {
+        try (Connection conn = DBHelper.getConnection()) {
+            String insert = "INSERT INTO transactions(accNo, description) VALUES(?,?)";
+            PreparedStatement ps = conn.prepareStatement(insert);
+            ps.setString(1, accNo);
+            ps.setString(2, description);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
         }
-    }
-
-    // For debugging / quick listing
-    public List<String> listAccountNumbers() {
-        return new ArrayList<>(accounts.keySet());
     }
 }

@@ -10,6 +10,7 @@ public class BankGUI {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
+            
             BankGUI app = new BankGUI();
             app.bank = new SmartBank();
             app.showLoginFrame();
